@@ -1,0 +1,2070 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NEON JYAM - 陣取りアーケード</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Orbitron:wght@600;800;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    body {
+      margin: 0;
+      background-color: #05070e;
+      color: #e2e8f0;
+      font-family: 'Inter', sans-serif;
+      overflow: hidden;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    .font-arcade {
+      font-family: 'Orbitron', 'Inter', sans-serif;
+    }
+    /* CRT走査線エフェクト（切り替え可能） */
+    .crt-overlay {
+      background: linear-gradient(
+        rgba(18, 16, 16, 0) 50%,
+        rgba(0, 0, 0, 0.28) 50%
+      );
+      background-size: 100% 4px;
+      pointer-events: none;
+    }
+    /* ネオン発光ボタン */
+    .arcade-btn {
+      background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.2), inset 0 1px 0 rgba(255,255,255,0.12);
+      transition: transform 0.08s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    .arcade-btn:active, .arcade-btn.active {
+      transform: scale(0.95);
+      border-color: #38bdf8;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.55), inset 0 0 10px rgba(56, 189, 248, 0.3);
+    }
+    .arcade-btn-slow.active, .arcade-btn-slow:active {
+      border-color: #fb923c;
+      box-shadow: 0 0 18px rgba(251, 146, 60, 0.65), inset 0 0 10px rgba(251, 146, 60, 0.35);
+    }
+  </style>
+</head>
+<body class="bg-[#05070e] text-slate-100 select-none">
+
+  <!-- トップHUDバー -->
+  <header class="w-full max-w-4xl mx-auto px-3 pt-2 pb-1.5 flex items-center justify-between gap-2 shrink-0">
+    <div class="flex items-center gap-3 sm:gap-5">
+      <div>
+        <div class="text-[10px] uppercase tracking-widest text-cyan-400 font-semibold">SCORE</div>
+        <div id="hud-score" class="font-arcade text-base sm:text-xl font-extrabold text-white tracking-wider">000000</div>
+      </div>
+      <div>
+        <div class="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">GOALS / TARGET</div>
+        <div class="font-arcade text-base sm:text-xl font-extrabold tracking-wider">
+          <span id="hud-claimed" class="text-emerald-400">0</span>
+          <span class="text-slate-500 text-xs sm:text-sm">/</span>
+          <span id="hud-target-goals" class="text-slate-300 text-xs sm:text-sm">5</span>
+        </div>
+      </div>
+      <div>
+        <div class="text-[10px] uppercase tracking-widest text-fuchsia-400 font-semibold">STAGE</div>
+        <div id="hud-stage" class="font-arcade text-base sm:text-xl font-extrabold text-fuchsia-300 text-center">1</div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 sm:gap-3">
+      <!-- 残機表示 -->
+      <div class="flex flex-col items-end mr-1">
+        <div class="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">LIVES</div>
+        <div id="hud-lives" class="flex items-center gap-1 text-cyan-400 text-sm sm:text-base font-bold">
+          <span>◆</span><span>◆</span><span>◆</span>
+        </div>
+      </div>
+
+      <!-- CRTトグル -->
+      <button id="btn-crt" title="CRT走査線切替" class="arcade-btn rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:text-white">
+        CRT
+      </button>
+      <!-- サウンドトグル -->
+      <button id="btn-mute" title="サウンド切替" class="arcade-btn rounded-lg px-2.5 py-1.5 text-xs font-semibold text-cyan-300 hover:text-white">
+        🔊 ON
+      </button>
+    </div>
+  </header>
+
+  <!-- 占領率プログレスバー -->
+  <div class="w-full max-w-4xl mx-auto px-3 pb-1.5 shrink-0">
+    <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-800 relative">
+      <div id="progress-bar" class="h-full bg-gradient-to-r from-cyan-500 via-emerald-400 to-amber-400 transition-all duration-200" style="width: 0%;"></div>
+    </div>
+  </div>
+
+  <!-- メインゲームキャンバスコンテナ -->
+  <main class="flex-1 w-full max-w-4xl mx-auto px-3 pb-2 flex flex-col items-center justify-center min-h-0 relative">
+    <div id="canvas-wrapper" class="relative w-full h-full flex items-center justify-center rounded-xl overflow-hidden border border-slate-800/90 bg-[#070a14] shadow-[0_0_35px_rgba(6,182,212,0.12)]">
+      <canvas id="gameCanvas" class="block max-w-full max-h-full"></canvas>
+      <div id="crt-layer" class="crt-overlay absolute inset-0 hidden"></div>
+
+      <!-- スタート / タイトル オーバーレイ -->
+      <div id="overlay-start" class="absolute inset-0 bg-[#05070e]/88 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20">
+        <div class="mb-1 text-xs font-arcade tracking-[0.35em] text-fuchsia-400">1981 ARCADE TRIBUTE</div>
+        <h1 class="font-arcade text-4xl sm:text-6xl font-black tracking-wider bg-gradient-to-r from-cyan-400 via-fuchsia-400 to-amber-300 bg-clip-text text-transparent drop-shadow-[0_0_20px_rgba(56,189,248,0.4)] mb-3">
+          NEON JYAM
+        </h1>
+        <p class="text-slate-300 text-xs sm:text-sm max-w-md mb-5 leading-relaxed">
+          外周ラインから未開拓エリアへ線を引いて陣地を囲み、<span class="text-emerald-400 font-bold">ゴールにボールを規定数（ステージ5個〜）導いてクリアを目指せ！</span><br/>
+          線を引き終える前に <span class="text-fuchsia-400 font-bold">JYAM</span> や巡回する <span class="text-amber-400 font-bold">TENN</span> に触れるとミス。
+        </p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left text-xs bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 max-w-lg w-full mb-5">
+          <div class="flex items-start gap-2">
+            <span class="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono font-bold shrink-0">矢印 / WASD</span>
+            <span class="text-slate-300">外周ライン上を移動 / 線引き時の方向転換</span>
+          </div>
+          <div class="flex items-start gap-2">
+            <span class="px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-700 text-cyan-300 font-mono font-bold shrink-0">Space / Z</span>
+            <span class="text-slate-300"><strong class="text-cyan-300">高速ドロー</strong>：素早く線を引いて陣地獲得</span>
+          </div>
+          <div class="flex items-start gap-2">
+            <span class="px-1.5 py-0.5 rounded bg-amber-950 border border-amber-700 text-amber-300 font-mono font-bold shrink-0">Shift / X</span>
+            <span class="text-slate-300"><strong class="text-amber-300">低速ドロー</strong>：移動は遅いが<strong class="text-amber-300">スコア2倍！</strong></span>
+          </div>
+          <div class="flex items-start gap-2">
+            <span class="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-700 text-rose-300 font-mono font-bold shrink-0">注意！</span>
+            <span class="text-slate-300">線引き中に停止すると導火線(FUSE)が迫ります</span>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-center gap-3">
+          <button id="btn-start" class="arcade-btn rounded-xl px-8 py-3.5 font-arcade text-base sm:text-lg font-extrabold tracking-widest text-cyan-300 hover:text-white cursor-pointer">
+            GAME START
+          </button>
+          <button id="btn-demo" class="arcade-btn rounded-xl px-6 py-3.5 font-arcade text-sm sm:text-base font-bold tracking-widest text-fuchsia-300 border-fuchsia-500/50 hover:text-white cursor-pointer">
+            DEMO PLAY
+          </button>
+        </div>
+        <div class="mt-2.5 text-[11px] text-slate-400 tracking-wider">※タイトル画面で放置すると自動でデモが始まります</div>
+      </div>
+
+      <!-- デモプレイ中のオーバーレイバナー -->
+      <div id="overlay-demo" class="hidden absolute inset-0 pointer-events-none flex flex-col items-center justify-between p-4 z-10">
+        <div class="px-4 py-1 rounded-full bg-fuchsia-950/85 border border-fuchsia-500/60 font-arcade text-xs sm:text-sm font-extrabold tracking-[0.25em] text-fuchsia-300 shadow-[0_0_15px_rgba(217,70,239,0.4)] animate-pulse">
+          DEMO PLAY - ATTRACT MODE
+        </div>
+        <button id="btn-exit-demo" class="pointer-events-auto arcade-btn rounded-xl px-6 py-2.5 font-arcade text-xs sm:text-sm font-extrabold tracking-widest text-cyan-300 hover:text-white cursor-pointer">
+          PRESS TO EXIT DEMO / START
+        </button>
+      </div>
+
+      <!-- ステージクリア / ゲームオーバー オーバーレイ -->
+      <div id="overlay-modal" class="hidden absolute inset-0 bg-[#05070e]/85 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
+        <div id="modal-subtitle" class="text-xs font-arcade tracking-[0.25em] text-cyan-400 mb-1">AREA SECURED</div>
+        <h2 id="modal-title" class="font-arcade text-3xl sm:text-5xl font-black text-white mb-3">STAGE CLEAR!</h2>
+        <div id="modal-details" class="bg-slate-900/90 border border-slate-800 rounded-xl px-6 py-4 mb-5 text-sm space-y-1.5 min-w-[240px]">
+          <!-- JSで詳細を挿入 -->
+        </div>
+        <button id="btn-modal-action" class="arcade-btn rounded-xl px-8 py-3 font-arcade text-base font-extrabold tracking-widest text-emerald-300 hover:text-white cursor-pointer">
+          NEXT STAGE
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <!-- モバイル・タッチ操作用コントローラー（画面下部に常時表示でマウスでも操作可能） -->
+  <footer class="w-full max-w-4xl mx-auto px-3 pb-3 pt-1 flex items-center justify-between gap-3 shrink-0">
+    <!-- 十字キー -->
+    <div class="grid grid-cols-3 gap-1.5 w-32 h-24 sm:w-36 sm:h-24">
+      <div></div>
+      <button data-dir="UP" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">▲</button>
+      <div></div>
+      <button data-dir="LEFT" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">◀</button>
+      <button data-dir="DOWN" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">▼</button>
+      <button data-dir="RIGHT" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">▶</button>
+    </div>
+
+    <!-- 中央ステータスガイド -->
+    <div class="hidden sm:flex flex-col items-center text-center text-xs text-slate-400">
+      <div id="status-hint" class="text-cyan-300 font-semibold mb-0.5">外周を移動中：Drawボタンを押しながら未開拓地へ</div>
+      <div>矢印 / WASD 移動 ・ Space(FAST) / Shift(SLOW x2)</div>
+    </div>
+
+    <!-- ドローアクションボタン -->
+    <div class="flex items-center gap-2">
+      <button id="btn-touch-slow" class="arcade-btn arcade-btn-slow rounded-xl px-3.5 py-4 sm:px-5 sm:py-4 flex flex-col items-center justify-center border-amber-500/40">
+        <span class="font-arcade text-xs sm:text-sm font-extrabold text-amber-300">SLOW</span>
+        <span class="text-[10px] text-amber-200/80 font-semibold">2x SCORE</span>
+      </button>
+      <button id="btn-touch-fast" class="arcade-btn rounded-xl px-4 py-4 sm:px-6 sm:py-4 flex flex-col items-center justify-center">
+        <span class="font-arcade text-xs sm:text-sm font-extrabold text-cyan-300">DRAW</span>
+        <span class="text-[10px] text-cyan-200/80 font-semibold">FAST</span>
+      </button>
+    </div>
+  </footer>
+
+  <script>
+    /**
+     * NEON JYAM - Single-File HTML5 Arcade Game
+     * グリッドベースの陣取り判定（フラッドフィル）とベクター描画を組み合わせたJYAMクローン
+     */
+    (() => {
+      // ==========================================
+      // 1. Web Audio API レトロシンセサウンドエンジン
+      // ==========================================
+      class ArcadeAudio {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+          this.drawOsc = null;
+          this.drawGain = null;
+        }
+
+        init() {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              this.ctx = new AudioCtx();
+            }
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+          }
+        }
+
+        toggleMute() {
+          this.muted = !this.muted;
+          if (this.muted) {
+            this.stopDrawHum();
+          }
+          return this.muted;
+        }
+
+        playTone(freq, type = 'square', duration = 0.1, vol = 0.12, endFreq = null) {
+          if (this.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            if (endFreq !== null) {
+              osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+            }
+            gain.gain.setValueAtTime(vol, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + duration);
+          } catch (e) {
+            // Audioエラー無視
+          }
+        }
+
+        startDrawHum(isSlow) {
+          if (this.muted || !this.ctx || this.drawOsc) return;
+          try {
+            const now = this.ctx.currentTime;
+            this.drawOsc = this.ctx.createOscillator();
+            this.drawGain = this.ctx.createGain();
+            this.drawOsc.type = isSlow ? 'triangle' : 'sawtooth';
+            this.drawOsc.frequency.setValueAtTime(isSlow ? 160 : 240, now);
+            this.drawGain.gain.setValueAtTime(0.04, now);
+            this.drawOsc.connect(this.drawGain);
+            this.drawGain.connect(this.ctx.destination);
+            this.drawOsc.start(now);
+          } catch (e) {
+            // Audioエラー無視
+          }
+        }
+
+        updateDrawHum(isSlow, length) {
+          if (!this.drawOsc || !this.ctx) return;
+          try {
+            const base = isSlow ? 150 : 220;
+            const pitch = Math.min(880, base + length * 3.5);
+            this.drawOsc.frequency.setTargetAtTime(pitch, this.ctx.currentTime, 0.05);
+          } catch (e) {
+            // Audioエラー無視
+          }
+        }
+
+        stopDrawHum() {
+          if (this.drawOsc) {
+            try {
+              this.drawOsc.stop();
+              this.drawOsc.disconnect();
+            } catch (e) {
+              // 既に停止済み
+            }
+            this.drawOsc = null;
+            this.drawGain = null;
+          }
+        }
+
+        playCapture(isSlow, areaRatio) {
+          this.stopDrawHum();
+          if (this.muted || !this.ctx) return;
+          const baseFreq = isSlow ? 440 : 330;
+          const notes = [baseFreq, baseFreq * 1.25, baseFreq * 1.5, baseFreq * 2];
+          notes.forEach((f, idx) => {
+            setTimeout(() => {
+              this.playTone(f, isSlow ? 'triangle' : 'square', 0.14, 0.14, f * 1.05);
+            }, idx * 45);
+          });
+          if (areaRatio > 0.2) {
+            setTimeout(() => this.playTone(880, 'sine', 0.28, 0.16, 1320), 180);
+          }
+        }
+
+        playDeath() {
+          this.stopDrawHum();
+          this.playTone(220, 'sawtooth', 0.45, 0.22, 42);
+          setTimeout(() => this.playTone(150, 'square', 0.35, 0.18, 35), 110);
+        }
+
+        playStageClear() {
+          this.stopDrawHum();
+          const melody = [523.25, 659.25, 783.99, 1046.50, 783.99, 1046.50];
+          melody.forEach((f, idx) => {
+            setTimeout(() => {
+              this.playTone(f, 'square', 0.16, 0.15);
+            }, idx * 95);
+          });
+        }
+
+        playFuseTick() {
+          this.playTone(720, 'sine', 0.04, 0.08, 420);
+        }
+      }
+
+      const audio = new ArcadeAudio();
+
+      // ==========================================
+      // 2. ゲーム定数 & グリッド定義
+      // ==========================================
+      const COLS = 120; // 横グリッド数
+      const ROWS = 90;  // 縦グリッド数
+
+      // セル種別
+      const CELL_EMPTY = 0;        // 未開拓エリア
+      const CELL_BORDER = 1;       // 移動可能な外周境界線
+      const CELL_CLAIMED_FAST = 2; // 高速ドローで占領済み
+      const CELL_CLAIMED_SLOW = 3; // 低速ドローで占領済み
+      const CELL_TRAIL = 4;        // 描画中のStixライン
+
+      // DOM要素の取得
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+      const wrapper = document.getElementById('canvas-wrapper');
+      const hudScore = document.getElementById('hud-score');
+      const hudClaimed = document.getElementById('hud-claimed');
+      const hudTargetGoals = document.getElementById('hud-target-goals');
+      const hudStage = document.getElementById('hud-stage');
+      const hudLives = document.getElementById('hud-lives');
+      const progressBar = document.getElementById('progress-bar');
+      const statusHint = document.getElementById('status-hint');
+
+      const overlayStart = document.getElementById('overlay-start');
+      const overlayDemo = document.getElementById('overlay-demo');
+      const overlayModal = document.getElementById('overlay-modal');
+      const modalTitle = document.getElementById('modal-title');
+      const modalSubtitle = document.getElementById('modal-subtitle');
+      const modalDetails = document.getElementById('modal-details');
+      const btnModalAction = document.getElementById('btn-modal-action');
+
+      // ==========================================
+      // 3. ゲーム状態管理オブジェクト
+      // ==========================================
+      const state = {
+        mode: 'START', // 'START' | 'DEMO' | 'PLAYING' | 'PAUSED_MODAL' | 'GAMEOVER'
+        stage: 1,
+        score: 0,
+        lives: 3,
+        targetGoals: 5,
+        currentGoals: 0,
+        claimedPercent: 0,
+        totalInteriorCells: (COLS - 2) * (ROWS - 2),
+        grid: new Uint8Array(COLS * ROWS),
+
+        player: {
+          x: Math.floor(COLS / 2),
+          y: ROWS - 1,
+          drawing: false,
+          slowMode: false,
+          trail: [],
+          moveAccumulator: 0,
+          idleTime: 0,
+          invulnTimer: 0
+        },
+
+        fuse: {
+          active: false,
+          index: 0, // trail配列上の進行位置
+          accumulator: 0
+        },
+
+        jyams: [],
+        tenns: [],
+        spawner: null,
+        goal: null,
+        balls: [],
+        particles: [],
+        popups: [],
+        shakeTime: 0,
+        lastTime: 0,
+        startIdleTimer: 0,
+
+        // デモAI用ステート
+        ai: {
+          mode: 'ROAM', // 'ROAM' | 'CUT_IN' | 'CUT_ACROSS' | 'CUT_RETURN'
+          borderDir: 'LEFT',
+          roamSteps: 0,
+          cutDir: 'UP',
+          returnDir: 'LEFT',
+          stepsLeft: 0,
+          slowDraw: false
+        },
+
+        // 入力状態
+        keys: {},
+        touchDir: null,
+        touchFast: false,
+        touchSlow: false
+      };
+
+      // グリッドアクセスヘルパー
+      function idx(x, y) {
+        return y * COLS + x;
+      }
+
+      function inBounds(x, y) {
+        return x >= 0 && x < COLS && y >= 0 && y < ROWS;
+      }
+
+      function getCell(x, y) {
+        if (!inBounds(x, y)) return -1;
+        return state.grid[idx(x, y)];
+      }
+
+      function setCell(x, y, val) {
+        if (inBounds(x, y)) {
+          state.grid[idx(x, y)] = val;
+        }
+      }
+
+      // ==========================================
+      // 4. ステージ初期化 & エンティティ生成
+      // ==========================================
+      function initStage(stageNum) {
+        state.stage = stageNum;
+        state.targetGoals = 5 + (stageNum - 1) * 2;
+        state.currentGoals = 0;
+        hudTargetGoals.textContent = `${state.targetGoals}`;
+
+        // グリッドリセット（外周1マスをCELL_BORDERに設定）
+        state.grid.fill(CELL_EMPTY);
+        for (let x = 0; x < COLS; x++) {
+          setCell(x, 0, CELL_BORDER);
+          setCell(x, ROWS - 1, CELL_BORDER);
+        }
+        for (let y = 0; y < ROWS; y++) {
+          setCell(0, y, CELL_BORDER);
+          setCell(COLS - 1, y, CELL_BORDER);
+        }
+
+        state.claimedPercent = 0;
+
+        // プレイヤーを下部中央の外周に配置
+        resetPlayerPosition(Math.floor(COLS / 2), ROWS - 1);
+        state.player.invulnTimer = 1.5;
+
+        // JYAM（ボスエネルギー体）の生成：ステージ3以降は2体出現
+        state.jyams = [];
+        const jyamCount = stageNum >= 3 ? 2 : 1;
+        for (let i = 0; i < jyamCount; i++) {
+          const startX = Math.floor(COLS * (jyamCount === 1 ? 0.5 : (i === 0 ? 0.35 : 0.65)));
+          const startY = Math.floor(ROWS * 0.42);
+          state.jyams.push(createJyam(startX, startY, stageNum, i));
+        }
+
+        // TENN（外周巡回スパーク）の生成
+        state.tenns = [];
+        const tennCount = Math.min(4, 2 + Math.floor((stageNum - 1) / 1));
+        const baseSpeed = 24 + stageNum * 2.5;
+        // 上部中央から左右に分かれて巡回開始
+        state.tenns.push(createTenn(Math.floor(COLS / 2) - 2, 0, -1, 0, baseSpeed));
+        state.tenns.push(createTenn(Math.floor(COLS / 2) + 2, 0, 1, 0, baseSpeed));
+        if (tennCount >= 3) {
+          state.tenns.push(createTenn(0, Math.floor(ROWS / 2), 0, -1, baseSpeed * 1.08));
+        }
+        if (tennCount >= 4) {
+          state.tenns.push(createTenn(COLS - 1, Math.floor(ROWS / 2), 0, 1, baseSpeed * 1.08));
+        }
+
+        // ボール出現穴（SPAWNER）と消失穴（GOAL）を未開拓エリアに配置
+        state.balls = [];
+        const spawnPos = findSafeEmptySpot(22, 16, []);
+        state.spawner = {
+          x: spawnPos.x,
+          y: spawnPos.y,
+          radius: 3.2,
+          timer: 1.0,
+          interval: Math.max(1.3, 2.7 - stageNum * 0.18),
+          pulse: 0
+        };
+        const goalPos = findSafeEmptySpot(22, 16, [state.spawner]);
+        state.goal = {
+          x: goalPos.x,
+          y: goalPos.y,
+          radius: 3.5,
+          pulse: 0
+        };
+
+        // デモAIステート初期化
+        state.ai.mode = 'ROAM';
+        state.ai.borderDir = Math.random() < 0.5 ? 'LEFT' : 'RIGHT';
+        state.ai.roamSteps = 15 + Math.floor(Math.random() * 20);
+
+        state.particles = [];
+        state.popups = [];
+        updateHUD();
+        updateStatusHint();
+      }
+
+      function resetPlayerPosition(x, y) {
+        // もし描画中だったトレイルがあれば消去して未開拓に戻す
+        for (const pt of state.player.trail) {
+          if (getCell(pt.x, pt.y) === CELL_TRAIL) {
+            setCell(pt.x, pt.y, CELL_EMPTY);
+          }
+        }
+        state.player.x = x;
+        state.player.y = y;
+        state.player.drawing = false;
+        state.player.slowMode = false;
+        state.player.trail = [];
+        state.player.moveAccumulator = 0;
+        state.player.idleTime = 0;
+        state.fuse.active = false;
+        state.fuse.index = 0;
+        state.fuse.accumulator = 0;
+        audio.stopDrawHum();
+      }
+
+      function createJyam(x, y, stageNum, index) {
+        const angle = (Math.PI / 4) + index * 1.7 + Math.random() * 0.8;
+        const speed = 18 + stageNum * 2.2;
+        return {
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          speed,
+          radius: 5.5,
+          phase: index * 2.1,
+          history: [], // 残像ポリゴン履歴
+          hueOffset: index * 140
+        };
+      }
+
+      function createTenn(x, y, dx, dy, speed) {
+        return {
+          x,
+          y,
+          dx,
+          dy,
+          speed,
+          accumulator: 0,
+          pulse: Math.random() * Math.PI * 2
+        };
+      }
+
+      // ==========================================
+      // 5. 陣地占領アルゴリズム (フラッドフィル & 境界再構築)
+      // ==========================================
+      function completeStixCapture() {
+        const trail = state.player.trail;
+        const isSlow = state.player.slowMode;
+        audio.stopDrawHum();
+
+        // 1. トレイルを確定境界(CELL_BORDER)に変換
+        for (const pt of trail) {
+          setCell(pt.x, pt.y, CELL_BORDER);
+        }
+
+        // 2. 全JYAMの現在位置（および周辺セル）からフラッドフィルを実行し、
+        //    JYAMが到達できる未開拓セルをマークする
+        const reachableFromJyam = new Uint8Array(COLS * ROWS);
+        const queue = [];
+
+        for (const j of state.jyams) {
+          const jx = Math.round(j.x);
+          const jy = Math.round(j.y);
+          // JYAM中心とその周囲1マスのEMPTYセルをシードにする
+          for (let oy = -1; oy <= 1; oy++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              const sx = jx + ox;
+              const sy = jy + oy;
+              if (inBounds(sx, sy) && getCell(sx, sy) === CELL_EMPTY) {
+                const sIdx = idx(sx, sy);
+                if (!reachableFromJyam[sIdx]) {
+                  reachableFromJyam[sIdx] = 1;
+                  queue.push(sIdx);
+                }
+              }
+            }
+          }
+        }
+
+        // BFSによる高速フラッドフィル
+        let head = 0;
+        while (head < queue.length) {
+          const curr = queue[head++];
+          const cx = curr % COLS;
+          const cy = (curr - cx) / COLS;
+
+          // 上下左右4近傍
+          if (cx > 0) {
+            const n = curr - 1;
+            if (!reachableFromJyam[n] && state.grid[n] === CELL_EMPTY) {
+              reachableFromJyam[n] = 1;
+              queue.push(n);
+            }
+          }
+          if (cx < COLS - 1) {
+            const n = curr + 1;
+            if (!reachableFromJyam[n] && state.grid[n] === CELL_EMPTY) {
+              reachableFromJyam[n] = 1;
+              queue.push(n);
+            }
+          }
+          if (cy > 0) {
+            const n = curr - COLS;
+            if (!reachableFromJyam[n] && state.grid[n] === CELL_EMPTY) {
+              reachableFromJyam[n] = 1;
+              queue.push(n);
+            }
+          }
+          if (cy < ROWS - 1) {
+            const n = curr + COLS;
+            if (!reachableFromJyam[n] && state.grid[n] === CELL_EMPTY) {
+              reachableFromJyam[n] = 1;
+              queue.push(n);
+            }
+          }
+        }
+
+        // 3. JYAMから到達不能なCELL_EMPTYをすべて占領済みに変換！
+        const fillType = isSlow ? CELL_CLAIMED_SLOW : CELL_CLAIMED_FAST;
+        let newlyClaimedCells = 0;
+        let sumX = 0;
+        let sumY = 0;
+
+        for (let y = 1; y < ROWS - 1; y++) {
+          for (let x = 1; x < COLS - 1; x++) {
+            const i = idx(x, y);
+            if (state.grid[i] === CELL_EMPTY && !reachableFromJyam[i]) {
+              state.grid[i] = fillType;
+              newlyClaimedCells++;
+              sumX += x;
+              sumY += y;
+            }
+          }
+        }
+
+        // 4. グリッド全体のアクティブ境界線（CELL_BORDER）を再構築
+        for (let y = 0; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            const c = getCell(x, y);
+            if (c !== CELL_EMPTY && c !== CELL_TRAIL) {
+              if (hasEmptyNeighbor8(x, y)) {
+                setCell(x, y, CELL_BORDER);
+              } else if (c === CELL_BORDER) {
+                setCell(x, y, fillType);
+              }
+            }
+          }
+        }
+
+        // 5. 飲み込まれたTENNを新しいアクティブ境界線へ再配置
+        for (const t of state.tenns) {
+          if (getCell(t.x, t.y) !== CELL_BORDER) {
+            relocateTennToBorder(t);
+            const dirs = [
+              { dx: t.dx, dy: t.dy },
+              { dx: -t.dy, dy: t.dx },
+              { dx: t.dy, dy: -t.dx },
+              { dx: -t.dx, dy: -t.dy },
+              { dx: 1, dy: 0 },
+              { dx: -1, dy: 0 },
+              { dx: 0, dy: 1 },
+              { dx: 0, dy: -1 }
+            ];
+            for (const d of dirs) {
+              if ((d.dx !== 0 || d.dy !== 0) && getCell(t.x + d.dx, t.y + d.dy) === CELL_BORDER) {
+                t.dx = d.dx;
+                t.dy = d.dy;
+                break;
+              }
+            }
+          }
+        }
+
+        if (getCell(state.player.x, state.player.y) !== CELL_BORDER) {
+          relocatePlayerToBorder();
+        }
+
+        if (state.spawner && !isSpotUnclaimed(state.spawner.x, state.spawner.y, 2)) {
+          const newPos = findSafeEmptySpot(14, 10, state.goal ? [state.goal] : []);
+          state.spawner.x = newPos.x;
+          state.spawner.y = newPos.y;
+          spawnCaptureParticles(newPos.x, newPos.y, false, 18, '#22d3ee');
+          addFloatingPopup(newPos.x, newPos.y - 2, 'SPAWN WARP!', '#22d3ee');
+        }
+        if (state.goal && !isSpotUnclaimed(state.goal.x, state.goal.y, 2)) {
+          const newPos = findSafeEmptySpot(14, 10, state.spawner ? [state.spawner] : []);
+          state.goal.x = newPos.x;
+          state.goal.y = newPos.y;
+          spawnCaptureParticles(newPos.x, newPos.y, false, 18, '#34d399');
+          addFloatingPopup(newPos.x, newPos.y - 2, 'GOAL WARP!', '#34d399');
+        }
+        for (let i = state.balls.length - 1; i >= 0; i--) {
+          const b = state.balls[i];
+          if (getCell(Math.round(b.x), Math.round(b.y)) !== CELL_EMPTY) {
+            state.balls.splice(i, 1);
+          }
+        }
+
+        recalculateClaimedPercentage();
+        const newlyClaimedRatio = newlyClaimedCells / state.totalInteriorCells;
+        const multiplier = isSlow ? 2 : 1;
+        const points = Math.round((newlyClaimedCells * 4 + trail.length * 10) * multiplier);
+        state.score += points;
+
+        state.player.drawing = false;
+        state.player.slowMode = false;
+        state.player.trail = [];
+        state.player.idleTime = 0;
+        state.fuse.active = false;
+
+        const popupX = newlyClaimedCells > 0 ? (sumX / newlyClaimedCells) : state.player.x;
+        const popupY = newlyClaimedCells > 0 ? (sumY / newlyClaimedCells) : state.player.y;
+        spawnCaptureParticles(popupX, popupY, isSlow, Math.min(45, 12 + Math.floor(newlyClaimedRatio * 200)));
+        addFloatingPopup(
+          popupX,
+          popupY,
+          `+${points.toLocaleString()}${isSlow ? ' (SLOW x2!)' : ''}`,
+          isSlow ? '#fbbf24' : '#38bdf8'
+        );
+
+        audio.playCapture(isSlow, newlyClaimedRatio);
+        updateHUD();
+      }
+
+      function hasEmptyNeighbor8(x, y) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            if (getCell(x + dx, y + dy) === CELL_EMPTY) return true;
+          }
+        }
+        return false;
+      }
+
+      function relocatePlayerToBorder() {
+        for (let rad = 1; rad < Math.max(COLS, ROWS); rad++) {
+          for (let dy = -rad; dy <= rad; dy++) {
+            for (let dx = -rad; dx <= rad; dx++) {
+              const tx = state.player.x + dx;
+              const ty = state.player.y + dy;
+              if (getCell(tx, ty) === CELL_BORDER) {
+                state.player.x = tx;
+                state.player.y = ty;
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      // 穴の周囲が未開拓エリア(CELL_EMPTY)か判定
+      function isSpotUnclaimed(cx, cy, margin = 2) {
+        const ix = Math.round(cx);
+        const iy = Math.round(cy);
+        for (let dy = -margin; dy <= margin; dy++) {
+          for (let dx = -margin; dx <= margin; dx++) {
+            if (getCell(ix + dx, iy + dy) !== CELL_EMPTY) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      // 囲まれていない未開拓エリア内の安全な配置座標を検索
+      function findSafeEmptySpot(edgeMarginX = 14, edgeMarginY = 10, avoidList = []) {
+        const candidates = [];
+        const minX = Math.max(4, edgeMarginX);
+        const maxX = Math.min(COLS - 5, COLS - edgeMarginX);
+        const minY = Math.max(4, edgeMarginY);
+        const maxY = Math.min(ROWS - 5, ROWS - edgeMarginY);
+
+        for (let y = minY; y <= maxY; y += 2) {
+          for (let x = minX; x <= maxX; x += 2) {
+            if (isSpotUnclaimed(x, y, 2)) {
+              let tooClose = false;
+              for (const obj of avoidList) {
+                if (obj && Math.hypot(x - obj.x, y - obj.y) < 18) {
+                  tooClose = true;
+                  break;
+                }
+              }
+              if (!tooClose) candidates.push({ x, y });
+            }
+          }
+        }
+        if (candidates.length > 0) {
+          return candidates[Math.floor(Math.random() * candidates.length)];
+        }
+        for (let y = 3; y < ROWS - 3; y++) {
+          for (let x = 3; x < COLS - 3; x++) {
+            if (getCell(x, y) === CELL_EMPTY) return { x, y };
+          }
+        }
+        return { x: Math.floor(COLS / 2), y: Math.floor(ROWS / 2) };
+      }
+
+      function recalculateClaimedPercentage() {
+        let claimed = 0;
+        for (let y = 1; y < ROWS - 1; y++) {
+          for (let x = 1; x < COLS - 1; x++) {
+            const c = getCell(x, y);
+            if (c !== CELL_EMPTY && c !== CELL_TRAIL) {
+              claimed++;
+            }
+          }
+        }
+        state.claimedPercent = (claimed / state.totalInteriorCells) * 100;
+      }
+
+      // ==========================================
+      // 6. プレイヤー移動 & Stix描画ロジック
+      // ==========================================
+      function dirToDelta(dir) {
+        if (dir === 'UP') return { dx: 0, dy: -1 };
+        if (dir === 'DOWN') return { dx: 0, dy: 1 };
+        if (dir === 'LEFT') return { dx: -1, dy: 0 };
+        if (dir === 'RIGHT') return { dx: 1, dy: 0 };
+        return { dx: 0, dy: 0 };
+      }
+
+      function oppositeDir(dir) {
+        if (dir === 'UP') return 'DOWN';
+        if (dir === 'DOWN') return 'UP';
+        if (dir === 'LEFT') return 'RIGHT';
+        if (dir === 'RIGHT') return 'LEFT';
+        return null;
+      }
+
+      // デモモード用自動操作AI
+      function getDemoAIControl() {
+        const p = state.player;
+        const ai = state.ai;
+        const allDirs = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
+
+        // 近くのTENNやJYAM・ボールとの距離をチェック
+        const isDangerNear = (gx, gy, minDist) => {
+          for (const j of state.jyams) {
+            if (Math.hypot(j.x - gx, j.y - gy) < minDist) return true;
+          }
+          for (const b of state.balls) {
+            if (Math.hypot(b.x - gx, b.y - gy) < minDist * 0.85) return true;
+          }
+          return false;
+        };
+
+        if (!p.drawing) {
+          ai.mode = 'ROAM';
+          ai.roamSteps -= 1;
+
+          // 外周上の安全な進行方向を選択（TENN接近時は反転）
+          let chosenDir = ai.borderDir;
+          const dCurr = dirToDelta(chosenDir);
+          const nextCell = getCell(p.x + dCurr.dx, p.y + dCurr.dy);
+
+          // TENNが前方にいたら逃げる
+          for (const t of state.tenns) {
+            if (Math.hypot(t.x - (p.x + dCurr.dx * 3), t.y - (p.y + dCurr.dy * 3)) < 7) {
+              chosenDir = oppositeDir(chosenDir);
+              break;
+            }
+          }
+
+          // 直進先がBORDERでなければ曲がれるBORDERを探す
+          const dCheck = dirToDelta(chosenDir);
+          if (getCell(p.x + dCheck.dx, p.y + dCheck.dy) !== CELL_BORDER) {
+            const turnCands = allDirs.filter(
+              (d) => d !== oppositeDir(chosenDir) && getCell(p.x + dirToDelta(d).dx, p.y + dirToDelta(d).dy) === CELL_BORDER
+            );
+            if (turnCands.length > 0) {
+              chosenDir = turnCands[Math.floor(Math.random() * turnCands.length)];
+            } else {
+              chosenDir = oppositeDir(chosenDir);
+            }
+          }
+          ai.borderDir = chosenDir;
+
+          // 一定歩数歩いたら未開拓エリアへ切り込むチャンスを探す
+          if (ai.roamSteps <= 0) {
+            const emptyDirs = allDirs.filter((d) => {
+              const dl = dirToDelta(d);
+              return (
+                getCell(p.x + dl.dx, p.y + dl.dy) === CELL_EMPTY &&
+                getCell(p.x + dl.dx * 4, p.y + dl.dy * 4) === CELL_EMPTY &&
+                !isDangerNear(p.x + dl.dx * 8, p.y + dl.dy * 8, 16)
+              );
+            });
+
+            if (emptyDirs.length > 0) {
+              const cutDir = emptyDirs[Math.floor(Math.random() * emptyDirs.length)];
+              const perpDirs = (cutDir === 'UP' || cutDir === 'DOWN') ? ['LEFT', 'RIGHT'] : ['UP', 'DOWN'];
+              // どちらの横方向に折れると外周へ戻りやすいか選択
+              const validPerp = perpDirs.filter((pd) => {
+                const dl = dirToDelta(pd);
+                return getCell(p.x + dirToDelta(cutDir).dx * 3 + dl.dx * 3, p.y + dirToDelta(cutDir).dy * 3 + dl.dy * 3) === CELL_EMPTY;
+              });
+              const acrossDir = validPerp.length > 0 ? validPerp[0] : perpDirs[0];
+
+              ai.mode = 'CUT_IN';
+              ai.cutDir = cutDir;
+              ai.returnDir = oppositeDir(cutDir);
+              ai.acrossDir = acrossDir;
+              ai.stepsLeft = 8 + Math.floor(Math.random() * 12);
+              ai.slowDraw = Math.random() < 0.35;
+              ai.roamSteps = 12 + Math.floor(Math.random() * 16);
+              return { dir: cutDir, fast: true, slow: ai.slowDraw };
+            }
+            ai.roamSteps = 6;
+          }
+
+          return { dir: ai.borderDir, fast: false, slow: false };
+        } else {
+          // --- 描画中のAI制御 ---
+          // 危険が迫っていたら即座に一番近い外周方向へ退避
+          const dangerClose = isDangerNear(p.x, p.y, 12);
+
+          if (ai.mode === 'CUT_IN') {
+            ai.stepsLeft -= 1;
+            const dl = dirToDelta(ai.cutDir);
+            const nc = getCell(p.x + dl.dx, p.y + dl.dy);
+            if (nc === CELL_BORDER) {
+              return { dir: ai.cutDir, fast: true, slow: ai.slowDraw };
+            }
+            if (ai.stepsLeft <= 0 || dangerClose || nc !== CELL_EMPTY) {
+              ai.mode = 'CUT_ACROSS';
+              ai.stepsLeft = dangerClose ? 3 : (8 + Math.floor(Math.random() * 14));
+            } else {
+              return { dir: ai.cutDir, fast: true, slow: ai.slowDraw };
+            }
+          }
+
+          if (ai.mode === 'CUT_ACROSS') {
+            ai.stepsLeft -= 1;
+            const dl = dirToDelta(ai.acrossDir);
+            const nc = getCell(p.x + dl.dx, p.y + dl.dy);
+            if (nc === CELL_BORDER) {
+              return { dir: ai.acrossDir, fast: true, slow: ai.slowDraw };
+            }
+            if (ai.stepsLeft <= 0 || dangerClose || nc !== CELL_EMPTY) {
+              ai.mode = 'CUT_RETURN';
+            } else {
+              return { dir: ai.acrossDir, fast: true, slow: ai.slowDraw };
+            }
+          }
+
+          // CUT_RETURN: 外周へ戻る
+          const rDl = dirToDelta(ai.returnDir);
+          const rCell = getCell(p.x + rDl.dx, p.y + rDl.dy);
+          if (rCell === CELL_EMPTY || rCell === CELL_BORDER) {
+            return { dir: ai.returnDir, fast: true, slow: ai.slowDraw };
+          }
+
+          // 障害物があれば進める空き方向へ迂回
+          for (const d of allDirs) {
+            const dl = dirToDelta(d);
+            const c = getCell(p.x + dl.dx, p.y + dl.dy);
+            if (c === CELL_BORDER || c === CELL_EMPTY) {
+              return { dir: d, fast: true, slow: ai.slowDraw };
+            }
+          }
+          return { dir: ai.returnDir, fast: true, slow: ai.slowDraw };
+        }
+      }
+
+      function getMoveDirection() {
+        if (state.touchDir) return state.touchDir;
+        if (state.keys['ArrowUp'] || state.keys['KeyW']) return 'UP';
+        if (state.keys['ArrowDown'] || state.keys['KeyS']) return 'DOWN';
+        if (state.keys['ArrowLeft'] || state.keys['KeyA']) return 'LEFT';
+        if (state.keys['ArrowRight'] || state.keys['KeyD']) return 'RIGHT';
+        return null;
+      }
+
+      function isSlowDrawPressed() {
+        return Boolean(
+          state.touchSlow ||
+          state.keys['ShiftLeft'] ||
+          state.keys['ShiftRight'] ||
+          state.keys['KeyX']
+        );
+      }
+
+      function isFastDrawPressed() {
+        return Boolean(
+          state.touchFast ||
+          state.keys['Space'] ||
+          state.keys['KeyZ'] ||
+          isSlowDrawPressed()
+        );
+      }
+
+      function updatePlayer(dt) {
+        const p = state.player;
+        if (p.invulnTimer > 0) {
+          p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+        }
+
+        let dir = null;
+        let wantSlow = false;
+        let wantDraw = false;
+
+        if (state.mode === 'DEMO') {
+          const aiInput = getDemoAIControl();
+          dir = aiInput.dir;
+          wantSlow = aiInput.slow;
+          wantDraw = aiInput.fast || aiInput.slow;
+        } else {
+          dir = getMoveDirection();
+          wantSlow = isSlowDrawPressed();
+          wantDraw = isFastDrawPressed();
+        }
+
+        // 描画中なら開始時の速度モードを維持（途中でslow押下も許容）
+        if (p.drawing && wantSlow) {
+          p.slowMode = true;
+        }
+
+        // 移動速度（セル/秒）
+        let speed = 42; // 外周上の移動速度
+        if (p.drawing) {
+          speed = p.slowMode ? 21 : 38;
+        }
+
+        if (!dir) {
+          // 描画中に立ち止まると導火線（Fuse）タイマーが進行
+          if (p.drawing) {
+            p.idleTime += dt;
+            if (p.idleTime > 0.45) {
+              state.fuse.active = true;
+            }
+          }
+          updateFuse(dt);
+          return;
+        }
+
+        // 移動入力があればアイドルリセット
+        p.idleTime = 0;
+        p.moveAccumulator += dt * speed;
+
+        while (p.moveAccumulator >= 1) {
+          p.moveAccumulator -= 1;
+
+          let dx = 0;
+          let dy = 0;
+          if (dir === 'UP') dy = -1;
+          else if (dir === 'DOWN') dy = 1;
+          else if (dir === 'LEFT') dx = -1;
+          else if (dir === 'RIGHT') dx = 1;
+
+          const nx = p.x + dx;
+          const ny = p.y + dy;
+          if (!inBounds(nx, ny)) break;
+
+          const targetCell = getCell(nx, ny);
+
+          if (!p.drawing) {
+            // --- 外周移動モード ---
+            if (targetCell === CELL_BORDER) {
+              p.x = nx;
+              p.y = ny;
+            } else if (targetCell === CELL_EMPTY && wantDraw) {
+              // 未開拓エリアへ踏み出してStix描画開始！
+              p.drawing = true;
+              p.slowMode = wantSlow;
+              p.trail = [{ x: p.x, y: p.y }, { x: nx, y: ny }];
+              setCell(nx, ny, CELL_TRAIL);
+              p.x = nx;
+              p.y = ny;
+              state.fuse.active = false;
+              state.fuse.index = 0;
+              audio.startDrawHum(p.slowMode);
+              updateStatusHint();
+            }
+          } else {
+            // --- Stix描画モード ---
+            if (targetCell === CELL_EMPTY) {
+              p.trail.push({ x: nx, y: ny });
+              setCell(nx, ny, CELL_TRAIL);
+              p.x = nx;
+              p.y = ny;
+              audio.updateDrawHum(p.slowMode, p.trail.length);
+            } else if (targetCell === CELL_BORDER) {
+              // 別の外周境界線に到達 -> 陣地占領確定！
+              p.x = nx;
+              p.y = ny;
+              completeStixCapture();
+              updateStatusHint();
+              break;
+            } else if (targetCell === CELL_TRAIL) {
+              // 自分が引いた線と交差（自爆）
+              if (p.invulnTimer <= 0) {
+                triggerPlayerDeath('自分の描画ラインと交差した！');
+              }
+              break;
+            }
+          }
+        }
+
+        updateFuse(dt);
+      }
+
+      function updateFuse(dt) {
+        if (!state.player.drawing || !state.fuse.active) return;
+
+        // 導火線はトレイルの起点からプレイヤーへ向かって燃え進む
+        const fuseSpeed = 26 + state.stage * 2;
+        state.fuse.accumulator += dt * fuseSpeed;
+
+        while (state.fuse.accumulator >= 1) {
+          state.fuse.accumulator -= 1;
+          state.fuse.index += 1;
+          if (state.fuse.index % 3 === 0) {
+            audio.playFuseTick();
+          }
+
+          if (state.fuse.index >= state.player.trail.length - 1) {
+            if (state.player.invulnTimer <= 0) {
+              triggerPlayerDeath('停止しすぎて導火線(FUSE)に追いつかれた！');
+            }
+            return;
+          }
+        }
+      }
+
+      // ==========================================
+      // 7. 敵キャラクター (JYAM & TENN) の更新
+      // ==========================================
+      function updateJyams(dt) {
+        for (const j of state.jyams) {
+          j.phase += dt * 3.8;
+
+          // ランダムな揺らぎを加えて予測不能な動きを再現
+          if (Math.random() < dt * 2.2) {
+            const turn = (Math.random() - 0.5) * 1.4;
+            const currentAngle = Math.atan2(j.vy, j.vx) + turn;
+            j.vx = Math.cos(currentAngle) * j.speed;
+            j.vy = Math.sin(currentAngle) * j.speed;
+          }
+
+          let nextX = j.x + j.vx * dt;
+          let nextY = j.y + j.vy * dt;
+
+          // 未開拓エリアの壁（BORDER/CLAIMED）との反射判定
+          const r = 2.5;
+          if (!isAreaFreeForJyam(nextX, j.y, r)) {
+            j.vx = -j.vx;
+            nextX = j.x + j.vx * dt;
+          }
+          if (!isAreaFreeForJyam(j.x, nextY, r)) {
+            j.vy = -j.vy;
+            nextY = j.y + j.vy * dt;
+          }
+
+          // もし占領によって閉じ込められそうになった場合、最寄りのEMPTYセルへ押し出す
+          if (isAreaFreeForJyam(nextX, nextY, 1.2)) {
+            j.x = nextX;
+            j.y = nextY;
+          } else {
+            relocateJyamToNearestEmpty(j);
+          }
+
+          // 残像ポリゴン履歴の保存
+          const spreadX = Math.cos(j.phase * 1.3) * 6.5;
+          const spreadY = Math.sin(j.phase * 0.9) * 5.5;
+          const spreadX2 = Math.sin(j.phase * 1.7) * 5.5;
+          const spreadY2 = Math.cos(j.phase * 1.1) * 6.5;
+
+          j.history.unshift({
+            x1: j.x - spreadX,
+            y1: j.y - spreadY,
+            x2: j.x + spreadX2,
+            y2: j.y + spreadY2,
+            hue: (j.hueOffset + j.phase * 55) % 360
+          });
+          if (j.history.length > 9) j.history.pop();
+
+          // プレイヤーの描画中Stixラインとの衝突判定
+          if (state.player.drawing && state.player.invulnTimer <= 0) {
+            for (let i = 1; i < state.player.trail.length; i++) {
+              const pt = state.player.trail[i];
+              const dist = Math.hypot(pt.x - j.x, pt.y - j.y);
+              if (dist < 4.2) {
+                triggerPlayerDeath('JYAMが描画中のラインに触れた！');
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      function isAreaFreeForJyam(cx, cy, radius) {
+        const minX = Math.floor(cx - radius);
+        const maxX = Math.ceil(cx + radius);
+        const minY = Math.floor(cy - radius);
+        const maxY = Math.ceil(cy + radius);
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const c = getCell(x, y);
+            if (c !== CELL_EMPTY && c !== CELL_TRAIL) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      function relocateJyamToNearestEmpty(j) {
+        const startX = Math.round(j.x);
+        const startY = Math.round(j.y);
+        for (let rad = 1; rad < Math.max(COLS, ROWS); rad++) {
+          for (let dy = -rad; dy <= rad; dy++) {
+            for (let dx = -rad; dx <= rad; dx++) {
+              if (Math.abs(dx) !== rad && Math.abs(dy) !== rad) continue;
+              const tx = startX + dx;
+              const ty = startY + dy;
+              if (getCell(tx, ty) === CELL_EMPTY) {
+                j.x = tx;
+                j.y = ty;
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      function updateTenns(dt) {
+        for (const t of state.tenns) {
+          t.pulse += dt * 10;
+          t.accumulator += dt * t.speed;
+
+          while (t.accumulator >= 1) {
+            t.accumulator -= 1;
+
+            // 外周（CELL_BORDER）に沿って前進。直進優先、行き止まりなら左右折、袋小路なら反転
+            const candidates = [
+              { dx: t.dx, dy: t.dy },         // 直進
+              { dx: -t.dy, dy: t.dx },        // 右折
+              { dx: t.dy, dy: -t.dx },        // 左折
+              { dx: -t.dx, dy: -t.dy }        // 反転
+            ];
+
+            let moved = false;
+            for (const cand of candidates) {
+              const nx = t.x + cand.dx;
+              const ny = t.y + cand.dy;
+              if (getCell(nx, ny) === CELL_BORDER) {
+                t.x = nx;
+                t.y = ny;
+                t.dx = cand.dx;
+                t.dy = cand.dy;
+                moved = true;
+                break;
+              }
+            }
+
+            // 万が一内部に取り込まれた場合は最寄りのBORDERへ移動
+            if (!moved) {
+              relocateTennToBorder(t);
+            }
+
+            // プレイヤーとの接触判定
+            if (state.player.invulnTimer <= 0) {
+              const dist = Math.hypot(t.x - state.player.x, t.y - state.player.y);
+              if (dist < 1.6) {
+                triggerPlayerDeath('TENN（巡回スパーク）に接触！');
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      function relocateTennToBorder(t) {
+        for (let rad = 1; rad < Math.max(COLS, ROWS); rad++) {
+          for (let dy = -rad; dy <= rad; dy++) {
+            for (let dx = -rad; dx <= rad; dx++) {
+              const tx = t.x + dx;
+              const ty = t.y + dy;
+              if (getCell(tx, ty) === CELL_BORDER) {
+                t.x = tx;
+                t.y = ty;
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      // ==========================================
+      // 7.5. ボール出現穴・反射ボール・消失穴（ゴール）の更新
+      // ==========================================
+      function updateBallsAndHoles(dt) {
+        if (!state.spawner || !state.goal) return;
+
+        state.spawner.pulse += dt * 4.5;
+        state.goal.pulse += dt * 5.0;
+
+        // 一定間隔でランダムな方向にボールを発射
+        state.spawner.timer -= dt;
+        if (state.spawner.timer <= 0) {
+          state.spawner.timer = state.spawner.interval;
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 22 + state.stage * 1.8;
+          state.balls.push({
+            x: state.spawner.x,
+            y: state.spawner.y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            radius: 1.25,
+            trail: []
+          });
+          spawnCaptureParticles(state.spawner.x, state.spawner.y, false, 6, '#38bdf8');
+        }
+
+        // 各ボールの移動・壁反射・ゴール吸収判定
+        for (let i = state.balls.length - 1; i >= 0; i--) {
+          const b = state.balls[i];
+          b.trail.unshift({ x: b.x, y: b.y });
+          if (b.trail.length > 6) b.trail.pop();
+
+          let nextX = b.x + b.vx * dt;
+          let nextY = b.y + b.vy * dt;
+
+          const cellX = getCell(Math.round(nextX), Math.round(b.y));
+          if (cellX !== CELL_EMPTY && cellX !== CELL_TRAIL) {
+            b.vx = -b.vx;
+            nextX = b.x + b.vx * dt;
+          }
+
+          const cellY = getCell(Math.round(b.x), Math.round(nextY));
+          if (cellY !== CELL_EMPTY && cellY !== CELL_TRAIL) {
+            b.vy = -b.vy;
+            nextY = b.y + b.vy * dt;
+          }
+
+          b.x = nextX;
+          b.y = nextY;
+
+          // 消失穴（ゴール）に入ったときの処理
+          if (Math.hypot(b.x - state.goal.x, b.y - state.goal.y) < state.goal.radius * 0.95) {
+            spawnCaptureParticles(state.goal.x, state.goal.y, false, 12, '#34d399');
+            addFloatingPopup(state.goal.x, state.goal.y, 'GOAL! +250', '#34d399');
+            audio.playTone(660, 'square', 0.1, 0.12, 990);
+            state.score += 250;
+            state.balls.splice(i, 1);
+
+            state.currentGoals++;
+            updateHUD();
+
+            if (state.currentGoals >= state.targetGoals) {
+              handleStageClear();
+            }
+            continue;
+          }
+        }
+      }
+
+      // ==========================================
+      // 8. ミス処理・ステージクリア・HUD更新
+      // ==========================================
+      function triggerPlayerDeath(reasonText) {
+        audio.playDeath();
+        state.shakeTime = 0.4;
+        spawnCaptureParticles(state.player.x, state.player.y, true, 35, '#f43f5e');
+        addFloatingPopup(state.player.x, state.player.y, 'MISS!', '#fb7185');
+
+        state.lives -= 1;
+        updateHUD();
+
+        // 描画開始地点（トレイルの0番目）または現在位置に戻す
+        const safePoint = state.player.trail.length > 0
+          ? state.player.trail[0]
+          : { x: state.player.x, y: state.player.y };
+
+        resetPlayerPosition(safePoint.x, safePoint.y);
+        state.player.invulnTimer = 2.0;
+        updateStatusHint();
+
+        if (state.lives <= 0) {
+          // デモプレイ中はモーダルを出さずにタイトル画面へ戻る
+          if (state.mode === 'DEMO') {
+            stopDemoMode(false);
+            return;
+          }
+
+          state.mode = 'GAMEOVER';
+          showModal(
+            'GAME OVER',
+            'ミッション失敗',
+            `
+              <div class="flex justify-between"><span class="text-slate-400">到達ステージ</span><span class="font-arcade font-bold text-fuchsia-300">STAGE ${state.stage}</span></div>
+              <div class="flex justify-between"><span class="text-slate-400">最終スコア</span><span class="font-arcade font-bold text-cyan-300">${state.score.toLocaleString()}</span></div>
+              <div class="text-xs text-rose-400 pt-2 border-t border-slate-800">${reasonText}</div>
+            `,
+            'RETRY GAME',
+            () => {
+              state.score = 0;
+              state.lives = 3;
+              initStage(1);
+              state.mode = 'PLAYING';
+              overlayModal.classList.add('hidden');
+            }
+          );
+        }
+      }
+
+      function handleStageClear() {
+        audio.playStageClear();
+
+        if (state.mode === 'DEMO') {
+          const bonusPoints = 1000;
+          state.score += bonusPoints;
+          initStage(state.stage + 1);
+          return;
+        }
+
+        state.mode = 'PAUSED_MODAL';
+
+        const bonusPoints = state.targetGoals * 150;
+        state.score += bonusPoints;
+        updateHUD();
+
+        showModal(
+          'STAGE CLEAR!',
+          `STAGE ${state.stage} COMPLETE`,
+          `
+            <div class="flex justify-between"><span class="text-slate-400">ゴール達成数</span><span class="font-arcade font-bold text-emerald-400">${state.currentGoals} / ${state.targetGoals}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">ステージクリアボーナス</span><span class="font-arcade font-bold text-amber-300">+${bonusPoints.toLocaleString()}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">合計スコア</span><span class="font-arcade font-bold text-cyan-300">${state.score.toLocaleString()}</span></div>
+          `,
+          `STAGE ${state.stage + 1} へ`,
+          () => {
+            initStage(state.stage + 1);
+            state.mode = 'PLAYING';
+            overlayModal.classList.add('hidden');
+          }
+        );
+      }
+
+      function showModal(title, subtitle, detailsHtml, btnText, onAction) {
+        modalTitle.textContent = title;
+        modalSubtitle.textContent = subtitle;
+        modalDetails.innerHTML = detailsHtml;
+        btnModalAction.textContent = btnText;
+        btnModalAction.onclick = () => {
+          audio.init();
+          onAction();
+        };
+        overlayModal.classList.remove('hidden');
+      }
+
+      function updateHUD() {
+        hudScore.textContent = String(state.score).padStart(6, '0');
+        hudClaimed.textContent = `${state.currentGoals}`;
+        hudStage.textContent = state.stage;
+        const progressRatio = Math.min(1, state.currentGoals / state.targetGoals);
+        progressBar.style.width = `${progressRatio * 100}%`;
+
+        let livesHtml = '';
+        for (let i = 0; i < Math.max(0, state.lives); i++) {
+          livesHtml += '<span>◆</span>';
+        }
+        hudLives.innerHTML = livesHtml || '<span class="text-rose-500 text-xs">0</span>';
+      }
+
+      function updateStatusHint() {
+        if (!statusHint) return;
+        if (state.mode === 'DEMO') {
+          statusHint.textContent = '【DEMO PLAY】AI自動プレイ中（キー入力または画面ボタンで終了）';
+          statusHint.className = 'text-fuchsia-300 font-bold mb-0.5';
+          return;
+        }
+        if (state.player.drawing) {
+          statusHint.textContent = state.player.slowMode
+            ? '【LOW SPEED x2】別の外周ラインまで繋いで高得点獲得！'
+            : '【DRAWING】別の外周ラインまで繋いでエリアを囲め！';
+          statusHint.className = state.player.slowMode
+            ? 'text-amber-300 font-bold mb-0.5'
+            : 'text-cyan-300 font-bold mb-0.5';
+        } else {
+          statusHint.textContent = '外周を移動中：Drawボタンを押しながら未開拓地へ';
+          statusHint.className = 'text-slate-300 font-semibold mb-0.5';
+        }
+      }
+
+      function startDemoMode() {
+        state.score = 0;
+        state.lives = 3;
+        initStage(1);
+        state.mode = 'DEMO';
+        overlayStart.classList.add('hidden');
+        overlayModal.classList.add('hidden');
+        overlayDemo.classList.remove('hidden');
+        updateStatusHint();
+      }
+
+      function stopDemoMode(startImmediately = false) {
+        audio.stopDrawHum();
+        overlayDemo.classList.add('hidden');
+        state.score = 0;
+        state.lives = 3;
+        state.startIdleTimer = 0;
+        initStage(1);
+        if (startImmediately) {
+          state.mode = 'PLAYING';
+          overlayStart.classList.add('hidden');
+        } else {
+          state.mode = 'START';
+          overlayStart.classList.remove('hidden');
+        }
+        updateStatusHint();
+      }
+
+      // ==========================================
+      // 9. パーティクル & フローティングスコア演出
+      // ==========================================
+      function spawnCaptureParticles(gx, gy, isSlow, count = 20, overrideColor = null) {
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 8 + Math.random() * 28;
+          state.particles.push({
+            x: gx,
+            y: gy,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: 0.55 + Math.random() * 0.45,
+            maxLife: 1.0,
+            color: overrideColor || (isSlow ? '#fbbf24' : '#22d3ee'),
+            size: 1.5 + Math.random() * 2.5
+          });
+        }
+      }
+
+      function addFloatingPopup(gx, gy, text, color) {
+        state.popups.push({
+          x: gx,
+          y: gy,
+          text,
+          color,
+          life: 1.25
+        });
+      }
+
+      function updateEffects(dt) {
+        if (state.shakeTime > 0) {
+          state.shakeTime = Math.max(0, state.shakeTime - dt);
+        }
+
+        for (let i = state.particles.length - 1; i >= 0; i--) {
+          const p = state.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= 0.94;
+          p.vy *= 0.94;
+          p.life -= dt;
+          if (p.life <= 0) state.particles.splice(i, 1);
+        }
+
+        for (let i = state.popups.length - 1; i >= 0; i--) {
+          const pop = state.popups[i];
+          pop.y -= dt * 7;
+          pop.life -= dt;
+          if (pop.life <= 0) state.popups.splice(i, 1);
+        }
+      }
+
+      // ==========================================
+      // 10. レスポンシブCanvasリサイズ & 描画処理
+      // ==========================================
+      function resizeCanvas() {
+        const rect = wrapper.getBoundingClientRect();
+        const aspect = COLS / ROWS; // 4:3
+        let w = rect.width;
+        let h = rect.height;
+
+        if (w / h > aspect) {
+          w = h * aspect;
+        } else {
+          h = w / aspect;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${Math.floor(w)}px`;
+        canvas.style.height = `${Math.floor(h)}px`;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+
+      function render() {
+        const W = canvas.width;
+        const H = canvas.height;
+        const cellW = W / COLS;
+        const cellH = H / ROWS;
+
+        ctx.save();
+
+        // ダメージ時の画面シェイク
+        if (state.shakeTime > 0) {
+          const mag = state.shakeTime * 16;
+          ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+        }
+
+        // 背景クリア
+        ctx.fillStyle = '#060913';
+        ctx.fillRect(0, 0, W, H);
+
+        // 微細な背景グリッド線（サイバー空間の奥行き表現）
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.28)';
+        ctx.lineWidth = 1;
+        const step = 6;
+        ctx.beginPath();
+        for (let x = 0; x <= COLS; x += step) {
+          ctx.moveTo(x * cellW, 0);
+          ctx.lineTo(x * cellW, H);
+        }
+        for (let y = 0; y <= ROWS; y += step) {
+          ctx.moveTo(0, y * cellH);
+          ctx.lineTo(W, y * cellH);
+        }
+        ctx.stroke();
+
+        // 1. 占領済みセルの描画（高速＝シアン系 / 低速＝アンバー系）
+        for (let y = 0; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            const c = getCell(x, y);
+            if (c === CELL_CLAIMED_FAST) {
+              ctx.fillStyle = ((x + y) % 2 === 0) ? 'rgba(14, 116, 144, 0.52)' : 'rgba(8, 145, 178, 0.44)';
+              ctx.fillRect(x * cellW, y * cellH, cellW + 0.6, cellH + 0.6);
+            } else if (c === CELL_CLAIMED_SLOW) {
+              ctx.fillStyle = ((x + y) % 2 === 0) ? 'rgba(180, 83, 9, 0.58)' : 'rgba(217, 119, 6, 0.48)';
+              ctx.fillRect(x * cellW, y * cellH, cellW + 0.6, cellH + 0.6);
+            }
+          }
+        }
+
+        // 2. 確定境界線（CELL_BORDER）のネオン描画
+        ctx.fillStyle = '#38bdf8';
+        for (let y = 0; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            if (getCell(x, y) === CELL_BORDER) {
+              ctx.fillRect(x * cellW - 0.5, y * cellH - 0.5, cellW + 1, cellH + 1);
+            }
+          }
+        }
+
+        // 2.5. 背景ギミック：ボール出現穴（SPAWNER）と消失穴（GOAL）の描画
+        if (state.spawner) {
+          const sx = (state.spawner.x + 0.5) * cellW;
+          const sy = (state.spawner.y + 0.5) * cellH;
+          const sRad = state.spawner.radius * cellW;
+          ctx.save();
+          ctx.translate(sx, sy);
+          const grad = ctx.createRadialGradient(0, 0, sRad * 0.15, 0, 0, sRad * 1.45);
+          grad.addColorStop(0, '#020617');
+          grad.addColorStop(0.65, 'rgba(6, 182, 212, 0.35)');
+          grad.addColorStop(1, 'rgba(6, 182, 212, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, 0, sRad * 1.45, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.rotate(state.spawner.pulse * 0.5);
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(0, 0, sRad * (0.92 + Math.sin(state.spawner.pulse) * 0.08), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.rotate(-state.spawner.pulse * 0.5);
+          ctx.fillStyle = 'rgba(103, 232, 249, 0.75)';
+          ctx.font = `700 ${Math.max(8, Math.floor(cellW * 1.05))}px Orbitron, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText('SPAWN', 0, -sRad * 1.25);
+          ctx.restore();
+        }
+
+        if (state.goal) {
+          const gx = (state.goal.x + 0.5) * cellW;
+          const gy = (state.goal.y + 0.5) * cellH;
+          const gRad = state.goal.radius * cellW;
+          ctx.save();
+          ctx.translate(gx, gy);
+          const grad = ctx.createRadialGradient(0, 0, gRad * 0.1, 0, 0, gRad * 1.5);
+          grad.addColorStop(0, '#000000');
+          grad.addColorStop(0.6, 'rgba(16, 185, 129, 0.38)');
+          grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, 0, gRad * 1.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.rotate(-state.goal.pulse * 0.7);
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, gRad * 0.95, 0, Math.PI * 1.45);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(0, 0, gRad * 0.62, Math.PI, Math.PI * 2.45);
+          ctx.stroke();
+
+          ctx.rotate(state.goal.pulse * 0.7);
+          ctx.fillStyle = 'rgba(110, 231, 183, 0.8)';
+          ctx.font = `700 ${Math.max(8, Math.floor(cellW * 1.05))}px Orbitron, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText('GOAL', 0, -gRad * 1.25);
+          ctx.restore();
+        }
+
+        // 2.6. 反射ボールの描画
+        for (const b of state.balls) {
+          ctx.save();
+          for (let i = b.trail.length - 1; i >= 0; i--) {
+            const tr = b.trail[i];
+            const alpha = (1 - i / b.trail.length) * 0.4;
+            ctx.fillStyle = `rgba(56, 189, 248, ${alpha})`;
+            ctx.beginPath();
+            ctx.arc((tr.x + 0.5) * cellW, (tr.y + 0.5) * cellH, b.radius * cellW * 0.75, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          const bx = (b.x + 0.5) * cellW;
+          const by = (b.y + 0.5) * cellH;
+          ctx.fillStyle = '#e0f2fe';
+          ctx.strokeStyle = '#06b6d4';
+          ctx.shadowColor = '#22d3ee';
+          ctx.shadowBlur = 10;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(bx, by, Math.max(3, b.radius * cellW), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 3. 描画中のStixライン（CELL_TRAIL）
+        if (state.player.trail.length > 0) {
+          ctx.save();
+          ctx.strokeStyle = state.player.slowMode ? '#fbbf24' : '#f472b6';
+          ctx.shadowColor = state.player.slowMode ? '#f59e0b' : '#ec4899';
+          ctx.shadowBlur = 10;
+          ctx.lineWidth = Math.max(2.5, cellW * 0.85);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          ctx.beginPath();
+          state.player.trail.forEach((pt, i) => {
+            const px = (pt.x + 0.5) * cellW;
+            const py = (pt.y + 0.5) * cellH;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+
+          // 導火線（Fuse）がアクティブな場合、燃える火花をトレイル上に描画
+          if (state.fuse.active && state.fuse.index < state.player.trail.length) {
+            const fpt = state.player.trail[state.fuse.index];
+            const fx = (fpt.x + 0.5) * cellW;
+            const fy = (fpt.y + 0.5) * cellH;
+            ctx.fillStyle = '#ffffff';
+            ctx.shadowColor = '#ef4444';
+            ctx.shadowBlur = 16;
+            ctx.beginPath();
+            ctx.arc(fx, fy, cellW * 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // 4. JYAM（幾何学リボンエネルギー体）の描画
+        for (const j of state.jyams) {
+          ctx.save();
+          ctx.lineWidth = Math.max(2, cellW * 0.55);
+          for (let i = j.history.length - 1; i >= 0; i--) {
+            const h = j.history[i];
+            const alpha = (1 - i / j.history.length) * 0.9;
+            ctx.strokeStyle = `hsla(${h.hue}, 95%, 62%, ${alpha})`;
+            ctx.shadowColor = `hsla(${h.hue}, 95%, 60%, ${alpha})`;
+            ctx.shadowBlur = i === 0 ? 14 : 4;
+
+            ctx.beginPath();
+            ctx.moveTo((h.x1 + 0.5) * cellW, (h.y1 + 0.5) * cellH);
+            ctx.lineTo((h.x2 + 0.5) * cellW, (h.y2 + 0.5) * cellH);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 5. TENN（外周巡回スパーク）の描画
+        for (const t of state.tenns) {
+          const tx = (t.x + 0.5) * cellW;
+          const ty = (t.y + 0.5) * cellH;
+          const rad = cellW * (1.35 + Math.sin(t.pulse) * 0.25);
+
+          ctx.save();
+          ctx.translate(tx, ty);
+          ctx.rotate(t.pulse * 0.6);
+          ctx.strokeStyle = '#fb923c';
+          ctx.fillStyle = '#fef08a';
+          ctx.shadowColor = '#f97316';
+          ctx.shadowBlur = 14;
+          ctx.lineWidth = 2;
+
+          // 4芒星スパーク
+          ctx.beginPath();
+          for (let i = 0; i < 8; i++) {
+            const r = i % 2 === 0 ? rad * 1.45 : rad * 0.45;
+            const a = (i * Math.PI) / 4;
+            if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+            else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 6. プレイヤー（マーカー）の描画
+        const blink = state.player.invulnTimer > 0 && Math.floor(state.player.invulnTimer * 16) % 2 === 0;
+        if (!blink) {
+          const px = (state.player.x + 0.5) * cellW;
+          const py = (state.player.y + 0.5) * cellH;
+          const pRad = Math.max(5, cellW * 1.35);
+
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.fillStyle = state.player.drawing
+            ? (state.player.slowMode ? '#fbbf24' : '#f472b6')
+            : '#ffffff';
+          ctx.strokeStyle = '#06b6d4';
+          ctx.shadowColor = state.player.drawing ? '#f472b6' : '#38bdf8';
+          ctx.shadowBlur = 14;
+          ctx.lineWidth = 2;
+
+          // ダイヤモンド型自機
+          ctx.beginPath();
+          ctx.moveTo(0, -pRad);
+          ctx.lineTo(pRad, 0);
+          ctx.lineTo(0, pRad);
+          ctx.lineTo(-pRad, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 7. パーティクルエフェクト
+        for (const p of state.particles) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.life);
+          ctx.fillStyle = p.color;
+          ctx.shadowColor = p.color;
+          ctx.shadowBlur = 8;
+          ctx.beginPath();
+          ctx.arc((p.x + 0.5) * cellW, (p.y + 0.5) * cellH, p.size, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 8. フローティングスコアポップアップ
+        for (const pop of state.popups) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, pop.life * 1.4);
+          ctx.font = `800 ${Math.max(13, Math.floor(cellW * 2.1))}px Orbitron, Inter, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillStyle = pop.color;
+          ctx.shadowColor = '#000000';
+          ctx.shadowBlur = 6;
+          ctx.fillText(pop.text, (pop.x + 0.5) * cellW, (pop.y + 0.5) * cellH);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // ==========================================
+      // 11. メインゲームループ
+      // ==========================================
+      function gameLoop(timestamp) {
+        if (!state.lastTime) state.lastTime = timestamp;
+        const dt = Math.min(0.05, (timestamp - state.lastTime) / 1000);
+        state.lastTime = timestamp;
+
+        if (state.mode === 'START') {
+          state.startIdleTimer += dt;
+          if (state.startIdleTimer >= 10.0) {
+            startDemoMode();
+          }
+        } else if (state.mode === 'PLAYING' || state.mode === 'DEMO') {
+          const activeMode = state.mode;
+          updatePlayer(dt);
+          if (state.mode === activeMode) {
+            updateJyams(dt);
+          }
+          if (state.mode === activeMode) {
+            updateTenns(dt);
+          }
+          if (state.mode === activeMode) {
+            updateBallsAndHoles(dt);
+          }
+        }
+        updateEffects(dt);
+        render();
+
+        requestAnimationFrame(gameLoop);
+      }
+
+      // ==========================================
+      // 12. 入力イベントリスナー（キーボード & タッチ/マウス）
+      // ==========================================
+      window.addEventListener('keydown', (e) => {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+          e.preventDefault();
+        }
+        if (state.mode === 'START') {
+          state.startIdleTimer = 0;
+        } else if (state.mode === 'DEMO') {
+          stopDemoMode(false);
+          return;
+        }
+        state.keys[e.code] = true;
+      });
+
+      window.addEventListener('keyup', (e) => {
+        state.keys[e.code] = false;
+      });
+
+      // タッチ・マウス十字キー
+      document.querySelectorAll('.dpad-btn').forEach((btn) => {
+        const dir = btn.dataset.dir;
+        const press = (e) => {
+          e.preventDefault();
+          audio.init();
+          state.touchDir = dir;
+          btn.classList.add('active');
+        };
+        const release = (e) => {
+          e.preventDefault();
+          if (state.touchDir === dir) state.touchDir = null;
+          btn.classList.remove('active');
+        };
+        btn.addEventListener('pointerdown', press);
+        btn.addEventListener('pointerup', release);
+        btn.addEventListener('pointerleave', release);
+        btn.addEventListener('pointercancel', release);
+      });
+
+      // タッチ・マウス DRAW (FAST / SLOW) ボタン
+      const btnFast = document.getElementById('btn-touch-fast');
+      const btnSlow = document.getElementById('btn-touch-slow');
+
+      function bindActionBtn(el, propName) {
+        const down = (e) => {
+          e.preventDefault();
+          audio.init();
+          state[propName] = true;
+          el.classList.add('active');
+        };
+        const up = (e) => {
+          e.preventDefault();
+          state[propName] = false;
+          el.classList.remove('active');
+        };
+        el.addEventListener('pointerdown', down);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointerleave', up);
+        el.addEventListener('pointercancel', up);
+      }
+      bindActionBtn(btnFast, 'touchFast');
+      bindActionBtn(btnSlow, 'touchSlow');
+
+      // スタートボタン
+      document.getElementById('btn-start').addEventListener('click', () => {
+        audio.init();
+        audio.playTone(523.25, 'square', 0.12, 0.15, 783.99);
+        state.score = 0;
+        state.lives = 3;
+        initStage(1);
+        state.mode = 'PLAYING';
+        overlayStart.classList.add('hidden');
+        overlayDemo.classList.add('hidden');
+        updateStatusHint();
+      });
+
+      // デモ開始・終了ボタン
+      document.getElementById('btn-demo').addEventListener('click', () => {
+        startDemoMode();
+      });
+
+      document.getElementById('btn-exit-demo').addEventListener('click', () => {
+        audio.init();
+        stopDemoMode(true);
+      });
+
+      // ミュート切替
+      const btnMute = document.getElementById('btn-mute');
+      btnMute.addEventListener('click', () => {
+        const muted = audio.toggleMute();
+        btnMute.textContent = muted ? '🔇 OFF' : '🔊 ON';
+        btnMute.classList.toggle('text-slate-400', muted);
+        btnMute.classList.toggle('text-cyan-300', !muted);
+      });
+
+      // CRT走査線切替
+      const btnCrt = document.getElementById('btn-crt');
+      const crtLayer = document.getElementById('crt-layer');
+      btnCrt.addEventListener('click', () => {
+        const isHidden = crtLayer.classList.toggle('hidden');
+        btnCrt.classList.toggle('active', !isHidden);
+      });
+
+      // 初期起動処理
+      window.onload = () => {
+        resizeCanvas();
+        initStage(1);
+        state.mode = 'START';
+        requestAnimationFrame(gameLoop);
+      };
+    })();
+  </script>
+</body>
+</html>
