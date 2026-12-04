@@ -178,20 +178,25 @@
 
   <!-- モバイル・タッチ操作用コントローラー（画面下部に常時表示でマウスでも操作可能） -->
   <footer class="w-full max-w-4xl mx-auto px-3 pb-3 pt-1 flex items-center justify-between gap-3 shrink-0">
-    <!-- 十字キー -->
-    <div class="grid grid-cols-3 gap-1.5 w-32 h-24 sm:w-36 sm:h-24">
-      <div></div>
-      <button data-dir="UP" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">▲</button>
-      <div></div>
-      <button data-dir="LEFT" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">◀</button>
-      <button data-dir="DOWN" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">▼</button>
-      <button data-dir="RIGHT" class="dpad-btn arcade-btn rounded-lg flex items-center justify-center text-cyan-300 text-lg font-bold">▶</button>
+    <!-- バーチャルジョイスティック -->
+    <div class="flex items-center gap-2">
+      <div id="joystick-zone" class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-slate-900/90 border border-cyan-500/40 shadow-[0_0_16px_rgba(6,182,212,0.18),inset_0_0_12px_rgba(15,23,42,0.9)] flex items-center justify-center touch-none cursor-grab active:cursor-grabbing">
+        <!-- 方向ガイドマーカー -->
+        <span class="absolute top-1.5 text-[10px] text-cyan-400/60 pointer-events-none">▲</span>
+        <span class="absolute bottom-1.5 text-[10px] text-cyan-400/60 pointer-events-none">▼</span>
+        <span class="absolute left-2 text-[10px] text-cyan-400/60 pointer-events-none">◀</span>
+        <span class="absolute right-2 text-[10px] text-cyan-400/60 pointer-events-none">▶</span>
+        <!-- 中央リング -->
+        <div class="w-10 h-10 rounded-full border border-slate-700/70 pointer-events-none"></div>
+        <!-- ドラッグ可能なスティックノブ -->
+        <div id="joystick-knob" class="absolute w-11 h-11 rounded-full bg-gradient-to-b from-cyan-400/30 to-slate-900 border-2 border-cyan-400 shadow-[0_0_14px_rgba(56,189,248,0.6)] pointer-events-none transition-transform duration-75"></div>
+      </div>
     </div>
 
     <!-- 中央ステータスガイド -->
     <div class="hidden sm:flex flex-col items-center text-center text-xs text-slate-400">
       <div id="status-hint" class="text-cyan-300 font-semibold mb-0.5">外周を移動中：Drawボタンを押しながら未開拓地へ</div>
-      <div>矢印 / WASD 移動 ・ Space(FAST) / Shift(SLOW x2)</div>
+      <div>本体ドラッグ / スティック / 矢印・WASD 移動 ・ Space(FAST) / Shift(SLOW x2)</div>
     </div>
 
     <!-- ドローアクションボタン -->
@@ -398,6 +403,7 @@
           drawing: false,
           slowMode: false,
           trail: [],
+          lastDir: null,
           moveAccumulator: 0,
           idleTime: 0,
           invulnTimer: 0
@@ -434,6 +440,12 @@
         // 入力状態
         keys: {},
         touchDir: null,
+        canvasDrag: {
+          active: false,
+          pointerId: null,
+          targetX: null,
+          targetY: null
+        },
         touchFast: false,
         touchSlow: false
       };
@@ -555,6 +567,7 @@
         state.player.drawing = false;
         state.player.slowMode = false;
         state.player.trail = [];
+        state.player.lastDir = null;
         state.player.moveAccumulator = 0;
         state.player.idleTime = 0;
         state.fuse.active = false;
@@ -759,6 +772,7 @@
         state.player.drawing = false;
         state.player.slowMode = false;
         state.player.trail = [];
+        state.player.lastDir = null;
         state.player.idleTime = 0;
         state.fuse.active = false;
 
@@ -997,15 +1011,16 @@
             }
           }
 
-          // CUT_RETURN: 外周へ戻る
-          const rDl = dirToDelta(ai.returnDir);
-          const rCell = getCell(p.x + rDl.dx, p.y + rDl.dy);
-          if (rCell === CELL_EMPTY || rCell === CELL_BORDER) {
+          // CUT_RETURN: 元の外周ラインへ戻る
+          const retDl = dirToDelta(ai.returnDir);
+          const retCell = getCell(p.x + retDl.dx, p.y + retDl.dy);
+          if (retCell === CELL_EMPTY || retCell === CELL_BORDER) {
             return { dir: ai.returnDir, fast: true, slow: ai.slowDraw };
           }
 
-          // 障害物があれば進める空き方向へ迂回
+          // 万が一戻れない場合は未開拓または境界セルのどれか安全な方向へ進む
           for (const d of allDirs) {
+            if (d === oppositeDir(p.lastDir)) continue;
             const dl = dirToDelta(d);
             const c = getCell(p.x + dl.dx, p.y + dl.dy);
             if (c === CELL_BORDER || c === CELL_EMPTY) {
@@ -1016,8 +1031,26 @@
         }
       }
 
+      function getCanvasDragDirection() {
+        const drag = state.canvasDrag;
+        if (!drag.active || drag.targetX === null || drag.targetY === null) return null;
+
+        const dx = drag.targetX - state.player.x;
+        const dy = drag.targetY - state.player.y;
+        // プレイヤー位置にほぼ到達していれば停止（細かな振動を防止）
+        if (Math.hypot(dx, dy) < 0.75) return null;
+
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          return dx > 0 ? 'RIGHT' : 'LEFT';
+        } else {
+          return dy > 0 ? 'DOWN' : 'UP';
+        }
+      }
+
       function getMoveDirection() {
         if (state.touchDir) return state.touchDir;
+        const dragDir = getCanvasDragDirection();
+        if (dragDir) return dragDir;
         if (state.keys['ArrowUp'] || state.keys['KeyW']) return 'UP';
         if (state.keys['ArrowDown'] || state.keys['KeyS']) return 'DOWN';
         if (state.keys['ArrowLeft'] || state.keys['KeyA']) return 'LEFT';
@@ -1062,6 +1095,11 @@
           dir = getMoveDirection();
           wantSlow = isSlowDrawPressed();
           wantDraw = isFastDrawPressed();
+
+          // 安全制約：線引き中（Stix描画中）は現在の進行方向の真後ろ（180度逆方向）への操作を無効化
+          if (p.drawing && dir && p.lastDir && dir === oppositeDir(p.lastDir)) {
+            dir = null;
+          }
         }
 
         // 描画中なら開始時の速度モードを維持（途中でslow押下も許容）
@@ -1094,6 +1132,16 @@
         while (p.moveAccumulator >= 1) {
           p.moveAccumulator -= 1;
 
+          // 本体ドラッグ操作中に目標座標へ到達したらその場でストップ
+          if (state.mode !== 'DEMO' && state.canvasDrag.active && !state.touchDir) {
+            const ddx = state.canvasDrag.targetX - p.x;
+            const ddy = state.canvasDrag.targetY - p.y;
+            if (Math.hypot(ddx, ddy) < 0.75) {
+              p.moveAccumulator = 0;
+              break;
+            }
+          }
+
           let dx = 0;
           let dy = 0;
           if (dir === 'UP') dy = -1;
@@ -1112,6 +1160,7 @@
             if (targetCell === CELL_BORDER) {
               p.x = nx;
               p.y = ny;
+              p.lastDir = dir;
             } else if (targetCell === CELL_EMPTY && wantDraw) {
               // 未開拓エリアへ踏み出してStix描画開始！
               p.drawing = true;
@@ -1120,6 +1169,7 @@
               setCell(nx, ny, CELL_TRAIL);
               p.x = nx;
               p.y = ny;
+              p.lastDir = dir;
               state.fuse.active = false;
               state.fuse.index = 0;
               audio.startDrawHum(p.slowMode);
@@ -1132,6 +1182,7 @@
               setCell(nx, ny, CELL_TRAIL);
               p.x = nx;
               p.y = ny;
+              p.lastDir = dir;
               audio.updateDrawHum(p.slowMode, p.trail.length);
             } else if (targetCell === CELL_BORDER) {
               // 別の外周境界線に到達 -> 陣地占領確定！
@@ -1917,6 +1968,25 @@
           const py = (state.player.y + 0.5) * cellH;
           const pRad = Math.max(5, cellW * 1.35);
 
+          // 本体ドラッグ中のターゲットガイドライン描画
+          if (state.canvasDrag.active && state.canvasDrag.targetX !== null && state.canvasDrag.targetY !== null) {
+            const tx = (state.canvasDrag.targetX + 0.5) * cellW;
+            const ty = (state.canvasDrag.targetY + 0.5) * cellH;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(tx, ty);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(tx, ty, Math.max(4, cellW * 0.9), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
           ctx.save();
           ctx.translate(px, py);
           ctx.fillStyle = state.player.drawing
@@ -2020,24 +2090,107 @@
         state.keys[e.code] = false;
       });
 
-      // タッチ・マウス十字キー
-      document.querySelectorAll('.dpad-btn').forEach((btn) => {
-        const dir = btn.dataset.dir;
-        const press = (e) => {
-          e.preventDefault();
+      // プレイヤー本体（キャンバス上）直接タッチ・マウスドラッグ操作
+      function updateCanvasDragTarget(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const gx = ((clientX - rect.left) / rect.width) * COLS - 0.5;
+        const gy = ((clientY - rect.top) / rect.height) * ROWS - 0.5;
+        state.canvasDrag.targetX = Math.max(0, Math.min(COLS - 1, gx));
+        state.canvasDrag.targetY = Math.max(0, Math.min(ROWS - 1, gy));
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (state.mode === 'DEMO') {
           audio.init();
-          state.touchDir = dir;
-          btn.classList.add('active');
-        };
-        const release = (e) => {
-          e.preventDefault();
-          if (state.touchDir === dir) state.touchDir = null;
-          btn.classList.remove('active');
-        };
-        btn.addEventListener('pointerdown', press);
-        btn.addEventListener('pointerup', release);
-        btn.addEventListener('pointerleave', release);
-        btn.addEventListener('pointercancel', release);
+          stopDemoMode(false);
+          return;
+        }
+        if (state.mode !== 'PLAYING') return;
+        e.preventDefault();
+        audio.init();
+        canvas.setPointerCapture(e.pointerId);
+        state.canvasDrag.active = true;
+        state.canvasDrag.pointerId = e.pointerId;
+        updateCanvasDragTarget(e.clientX, e.clientY);
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!state.canvasDrag.active || state.canvasDrag.pointerId !== e.pointerId) return;
+        e.preventDefault();
+        updateCanvasDragTarget(e.clientX, e.clientY);
+      });
+
+      const endCanvasDrag = (e) => {
+        if (state.canvasDrag.pointerId !== e.pointerId) return;
+        state.canvasDrag.active = false;
+        state.canvasDrag.pointerId = null;
+        state.canvasDrag.targetX = null;
+        state.canvasDrag.targetY = null;
+      };
+      canvas.addEventListener('pointerup', endCanvasDrag);
+      canvas.addEventListener('pointercancel', endCanvasDrag);
+
+      // タッチ・マウス バーチャルジョイスティック
+      const joystickZone = document.getElementById('joystick-zone');
+      const joystickKnob = document.getElementById('joystick-knob');
+      let joyPointerId = null;
+
+      function updateJoystick(clientX, clientY) {
+        const rect = joystickZone.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        const maxRadius = rect.width * 0.34;
+        const deadZone = rect.width * 0.12;
+
+        let dx = clientX - centerX;
+        let dy = clientY - centerY;
+        const dist = Math.hypot(dx, dy);
+
+        // ノブの移動範囲を円内に制限
+        if (dist > maxRadius) {
+          dx = (dx / dist) * maxRadius;
+          dy = (dy / dist) * maxRadius;
+        }
+        joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+
+        // デッドゾーン以上倒したら上下左右4方向にスナップ
+        if (dist < deadZone) {
+          state.touchDir = null;
+        } else if (Math.abs(dx) > Math.abs(dy)) {
+          state.touchDir = dx > 0 ? 'RIGHT' : 'LEFT';
+        } else {
+          state.touchDir = dy > 0 ? 'DOWN' : 'UP';
+        }
+      }
+
+      function resetJoystick() {
+        joyPointerId = null;
+        state.touchDir = null;
+        joystickKnob.style.transform = 'translate(0px, 0px)';
+        joystickKnob.classList.remove('border-amber-400');
+      }
+
+      joystickZone.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        audio.init();
+        joyPointerId = e.pointerId;
+        joystickZone.setPointerCapture(e.pointerId);
+        joystickKnob.classList.add('border-amber-400');
+        updateJoystick(e.clientX, e.clientY);
+      });
+
+      joystickZone.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== joyPointerId) return;
+        e.preventDefault();
+        updateJoystick(e.clientX, e.clientY);
+      });
+
+      joystickZone.addEventListener('pointerup', (e) => {
+        if (e.pointerId === joyPointerId) resetJoystick();
+      });
+      joystickZone.addEventListener('pointercancel', (e) => {
+        if (e.pointerId === joyPointerId) resetJoystick();
       });
 
       // タッチ・マウス DRAW (FAST / SLOW) ボタン
