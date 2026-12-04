@@ -484,27 +484,33 @@
         resetPlayerPosition(Math.floor(COLS / 2), ROWS - 1);
         state.player.invulnTimer = 1.5;
 
-        // JYAM（ボスエネルギー体）の生成：ステージ3以降は2体出現
+        // JYAM（ボスエネルギー体）の生成：初期1体、10面ごとに1体ずつ増加
         state.jyams = [];
-        const jyamCount = stageNum >= 3 ? 2 : 1;
+        const jyamCount = 1 + Math.floor((stageNum - 1) / 10);
         for (let i = 0; i < jyamCount; i++) {
-          const startX = Math.floor(COLS * (jyamCount === 1 ? 0.5 : (i === 0 ? 0.35 : 0.65)));
-          const startY = Math.floor(ROWS * 0.42);
+          const ratioX = (i + 1) / (jyamCount + 1);
+          const startX = Math.floor(COLS * ratioX);
+          const startY = Math.floor(ROWS * (0.35 + ((i % 3) * 0.08)));
           state.jyams.push(createJyam(startX, startY, stageNum, i));
         }
 
-        // TENN（外周巡回スパーク）の生成
+        // TENN（外周巡回スパーク）の生成：初期2体、5面ごとに1体ずつ増加
         state.tenns = [];
-        const tennCount = Math.min(4, 2 + Math.floor((stageNum - 1) / 1));
+        const tennCount = 2 + Math.floor((stageNum - 1) / 5);
         const baseSpeed = 24 + stageNum * 2.5;
-        // 上部中央から左右に分かれて巡回開始
-        state.tenns.push(createTenn(Math.floor(COLS / 2) - 2, 0, -1, 0, baseSpeed));
-        state.tenns.push(createTenn(Math.floor(COLS / 2) + 2, 0, 1, 0, baseSpeed));
-        if (tennCount >= 3) {
-          state.tenns.push(createTenn(0, Math.floor(ROWS / 2), 0, -1, baseSpeed * 1.08));
-        }
-        if (tennCount >= 4) {
-          state.tenns.push(createTenn(COLS - 1, Math.floor(ROWS / 2), 0, 1, baseSpeed * 1.08));
+        const spawnCandidates = [
+          { x: Math.floor(COLS / 2) - 2, y: 0, dx: -1, dy: 0, speedMult: 1.0 },
+          { x: Math.floor(COLS / 2) + 2, y: 0, dx: 1, dy: 0, speedMult: 1.0 },
+          { x: 0, y: Math.floor(ROWS / 2), dx: 0, dy: -1, speedMult: 1.05 },
+          { x: COLS - 1, y: Math.floor(ROWS / 2), dx: 0, dy: 1, speedMult: 1.05 },
+          { x: Math.floor(COLS * 0.25), y: 0, dx: -1, dy: 0, speedMult: 1.1 },
+          { x: Math.floor(COLS * 0.75), y: 0, dx: 1, dy: 0, speedMult: 1.1 },
+          { x: 0, y: Math.floor(ROWS * 0.25), dx: 0, dy: 1, speedMult: 1.12 },
+          { x: COLS - 1, y: Math.floor(ROWS * 0.75), dx: 0, dy: -1, speedMult: 1.12 }
+        ];
+        for (let i = 0; i < tennCount; i++) {
+          const sp = spawnCandidates[i % spawnCandidates.length];
+          state.tenns.push(createTenn(sp.x, sp.y, sp.dx, sp.dy, baseSpeed * sp.speedMult));
         }
 
         // ボール出現穴（SPAWNER）と消失穴（GOAL）を未開拓エリアに配置
@@ -581,7 +587,9 @@
           dy,
           speed,
           accumulator: 0,
-          pulse: Math.random() * Math.PI * 2
+          pulse: Math.random() * Math.PI * 2,
+          // 外周のどちら側に壁（占領地/外枠）を見て進むか (1: 進行方向の右手に壁, -1: 進行方向の左手に壁)
+          wallSide: null
         };
       }
 
@@ -696,6 +704,7 @@
         for (const t of state.tenns) {
           if (getCell(t.x, t.y) !== CELL_BORDER) {
             relocateTennToBorder(t);
+            t.wallSide = null;
             const dirs = [
               { dx: t.dx, dy: t.dy },
               { dx: -t.dy, dy: t.dx },
@@ -1276,12 +1285,36 @@
           while (t.accumulator >= 1) {
             t.accumulator -= 1;
 
-            // 外周（CELL_BORDER）に沿って前進。直進優先、行き止まりなら左右折、袋小路なら反転
+            // 外周の輪郭（未開拓エリアと境界線のエッジ）を一定方向にトレースするための向き判定
+            const rightVec = { dx: -t.dy, dy: t.dx }; // 進行方向の右
+            const leftVec = { dx: t.dy, dy: -t.dx };  // 進行方向の左
+
+            // 初回または再配置直後に、進行方向の右手・左手のどちらに未開拓エリア(CELL_EMPTY)があるか記憶する
+            if (t.wallSide === null) {
+              const rightIsEmpty = getCell(t.x + rightVec.dx, t.y + rightVec.dy) === CELL_EMPTY;
+              const leftIsEmpty = getCell(t.x + leftVec.dx, t.y + leftVec.dy) === CELL_EMPTY;
+              if (rightIsEmpty && !leftIsEmpty) {
+                t.wallSide = -1; // 右が空き＝左手が壁
+              } else if (leftIsEmpty && !rightIsEmpty) {
+                t.wallSide = 1;  // 左が空き＝右手が壁
+              } else {
+                t.wallSide = 1;
+              }
+            }
+
+            // 壁側（wallSide === 1 なら右手、-1 なら左手）の輪郭に沿って優先探索
+            // 1. 壁側へ曲がれるか（凹角・段差の外側へ回り込む）
+            // 2. 直進できるか
+            // 3. 反壁側へ曲がれるか（凸角の内側で折れる）
+            // 4. 袋小路なら反転
+            const wallTurn = t.wallSide === 1 ? rightVec : leftVec;
+            const openTurn = t.wallSide === 1 ? leftVec : rightVec;
+
             const candidates = [
-              { dx: t.dx, dy: t.dy },         // 直進
-              { dx: -t.dy, dy: t.dx },        // 右折
-              { dx: t.dy, dy: -t.dx },        // 左折
-              { dx: -t.dx, dy: -t.dy }        // 反転
+              wallTurn,
+              { dx: t.dx, dy: t.dy },
+              openTurn,
+              { dx: -t.dx, dy: -t.dy }
             ];
 
             let moved = false;
@@ -1301,6 +1334,7 @@
             // 万が一内部に取り込まれた場合は最寄りのBORDERへ移動
             if (!moved) {
               relocateTennToBorder(t);
+              t.wallSide = null;
             }
 
             // プレイヤーとの接触判定
@@ -1316,18 +1350,29 @@
       }
 
       function relocateTennToBorder(t) {
-        for (let rad = 1; rad < Math.max(COLS, ROWS); rad++) {
-          for (let dy = -rad; dy <= rad; dy++) {
-            for (let dx = -rad; dx <= rad; dx++) {
-              const tx = t.x + dx;
-              const ty = t.y + dy;
-              if (getCell(tx, ty) === CELL_BORDER) {
-                t.x = tx;
-                t.y = ty;
-                return;
+        let bestX = null;
+        let bestY = null;
+        let maxDistSq = -1;
+
+        for (let y = 0; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            if (getCell(x, y) === CELL_BORDER) {
+              const dx = x - state.player.x;
+              const dy = y - state.player.y;
+              const distSq = dx * dx + dy * dy;
+              if (distSq > maxDistSq) {
+                maxDistSq = distSq;
+                bestX = x;
+                bestY = y;
               }
             }
           }
+        }
+
+        if (bestX !== null && bestY !== null) {
+          t.x = bestX;
+          t.y = bestY;
+          spawnCaptureParticles(bestX, bestY, false, 10, '#fb923c');
         }
       }
 
@@ -1463,6 +1508,7 @@
 
         const bonusPoints = state.targetGoals * 150;
         state.score += bonusPoints;
+        state.lives += 1;
         updateHUD();
 
         showModal(
@@ -1471,6 +1517,7 @@
           `
             <div class="flex justify-between"><span class="text-slate-400">ゴール達成数</span><span class="font-arcade font-bold text-emerald-400">${state.currentGoals} / ${state.targetGoals}</span></div>
             <div class="flex justify-between"><span class="text-slate-400">ステージクリアボーナス</span><span class="font-arcade font-bold text-amber-300">+${bonusPoints.toLocaleString()}</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">クリア特典</span><span class="font-arcade font-bold text-cyan-400">1UP! (LIVES: ${state.lives})</span></div>
             <div class="flex justify-between"><span class="text-slate-400">合計スコア</span><span class="font-arcade font-bold text-cyan-300">${state.score.toLocaleString()}</span></div>
           `,
           `STAGE ${state.stage + 1} へ`,
@@ -1805,11 +1852,11 @@
             const fpt = state.player.trail[state.fuse.index];
             const fx = (fpt.x + 0.5) * cellW;
             const fy = (fpt.y + 0.5) * cellH;
-            ctx.fillStyle = '#00ffff';
+            ctx.fillStyle = '#ffffff';
             ctx.shadowColor = '#ef4444';
             ctx.shadowBlur = 16;
             ctx.beginPath();
-            ctx.arc(fx, fy, cellW * 3.0, 0, Math.PI * 2);
+            ctx.arc(fx, fy, cellW * 1.4, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
